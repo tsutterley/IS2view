@@ -793,6 +793,9 @@ class LeafletMap(HasTraits):
         kwargs.setdefault("enable_popups", False)
         kwargs.setdefault("colorbar", True)
         kwargs.setdefault("position", "topright")
+        # remove any observer from a previous plot call
+        # (before replacing the map that the observer is attached to)
+        self.unobserve_pixel_bounds()
         # set map and map coordinate reference system
         self.map = m
         crs = m.crs["name"]

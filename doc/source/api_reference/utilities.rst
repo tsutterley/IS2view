@@ -56,6 +56,8 @@ General Methods
 
 .. autofunction:: IS2view.utilities.from_nsidc
 
+.. autofunction:: IS2view.utilities.cmr_latest_release
+
 .. autofunction:: IS2view.utilities.cmr_query_release
 
 .. autofunction:: IS2view.utilities.cmr_regions

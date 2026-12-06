@@ -14,6 +14,7 @@ PYTHON DEPENDENCIES:
 
 UPDATE HISTORY:
     Updated 12/2026: use packaging to compare dependency versions
+        add function to query for the latest release of a dataset from CMR
     Updated 11/2026: add ATL15 Release-06 naming scheme with temporal cadence
         add optional tqdm progress bars for file transfers
     Updated 11/2024: change default request type to application/netcdf
@@ -999,8 +1000,8 @@ def from_nsidc(
     chunk: int = 16384,
     verbose: bool = False,
     fid=sys.stdout,
-    progress: bool = False,
     mode: oct = 0o775,
+    progress: bool = False,
 ):
     """
     Download a file from a NSIDC https server
@@ -1029,10 +1030,10 @@ def from_nsidc(
         print file transfer information
     fid: obj, default sys.stdout
         open file object to print if verbose
-    progress: bool, default False
-        Display a progress bar for the file transfer
     mode: oct, default 0o775
         permissions mode of output local file
+    progress: bool, default False
+        Display a progress bar for the file transfer
 
     Returns
     -------
@@ -1149,6 +1150,70 @@ def atl15_resolution(resolution: str, release: str | int | None):
     if release is None or resolution not in ("01km", "1km"):
         return resolution
     return "1km" if (int(release) >= 6) else "01km"
+
+
+# PURPOSE: find the latest release of a product from CMR collections
+def cmr_latest_release(
+    product: str,
+    provider: str = "NSIDC_CPRD",
+    opener=None,
+    context: ssl.SSLContext = _default_ssl_context,
+):
+    """
+    Query the NASA Common Metadata Repository (CMR) for the
+    collections of a product and find the latest release
+
+    Parameters
+    ----------
+    product: str
+        ICESat-2 data product
+    provider: str, default 'NSIDC_CPRD'
+        CMR data provider
+    opener: obj or NoneType, default None
+        ``OpenerDirector`` instance
+    context: obj, default IS2view.utilities._default_ssl_context
+        SSL context for ``urllib`` opener object
+
+    Returns
+    -------
+    release: str
+        latest ICESat-2 data release
+    """
+    assert product in _products
+    # attempt to build urllib2 opener
+    if opener is None:
+        handler = []
+        handler.append(urllib2.HTTPCookieProcessor(CookieJar()))
+        handler.append(urllib2.HTTPSHandler(context=context))
+        opener = urllib2.build_opener(*handler)
+    # build CMR collection query
+    CMR_HOST = [
+        "https://cmr.earthdata.nasa.gov",
+        "search",
+        "collections.json",
+    ]
+    CMR_KEYS = []
+    CMR_KEYS.append(f"?provider={provider}")
+    CMR_KEYS.append(f"&short_name={product}")
+    # only include collections with available granules
+    CMR_KEYS.append("&has_granules=true")
+    CMR_KEYS.append("&page_size=100")
+    cmr_query_url = "".join([posixpath.join(*CMR_HOST), *CMR_KEYS])
+    logging.info(f"CMR request={cmr_query_url}")
+    response = opener.open(urllib2.Request(cmr_query_url))
+    search_page = json.loads(response.read().decode("utf-8"))
+    # get the version of each collection
+    versions = [
+        entry["version_id"]
+        for entry in search_page["feed"]["entry"]
+        if str(entry.get("version_id", "")).isdigit()
+    ]
+    if not versions:
+        raise ValueError(f"No {product} collections found for {provider}")
+    # find the latest release (zero-padded to 3 characters)
+    current_release = max(map(int, versions))
+    release = f"{current_release:03d}"
+    return release
 
 
 # PURPOSE: build formatted query string for ICESat-2 release
@@ -1403,7 +1468,6 @@ def cmr(
     release: str = None,
     regions: str | list | None = None,
     resolutions: str | list | None = None,
-    cadences: str | list | None = None,
     provider: str = "NSIDC_CPRD",
     endpoint: str = "data",
     request_type: str = r"application/(x-)?netcdf",
@@ -1411,6 +1475,7 @@ def cmr(
     context: ssl.SSLContext = _default_ssl_context,
     verbose: bool = False,
     fid=sys.stdout,
+    cadences: str | list | None = None,
 ):
     """
     Query the NASA Common Metadata Repository (CMR) for ICESat-2 data
@@ -1421,15 +1486,13 @@ def cmr(
         ICESat-2 data product
     release: str or NoneType, default None
         ICESat-2 data release
+
+        If ``None``, the latest release available from the
+        provider is found using :func:`cmr_latest_release`
     regions: str, list or NoneType, default None
         ICESat-2 ATL14/15 region name
     resolutions: str, list or NoneType, default None
         ICESat-2 ATL14/15 spatial resolution
-    cadences: str, list or NoneType, default None
-        ICESat-2 ATL15 temporal cadence for Release-06+
-
-            - ``'1mo'``: monthly
-            - ``'3mo'``: quarterly
     provider: str, default 'NSIDC_CPRD'
         CMR data provider
     endpoint: str, default 'data'
@@ -1448,6 +1511,11 @@ def cmr(
         print file transfer information
     fid: obj, default sys.stdout
         open file object to print if verbose
+    cadences: str, list or NoneType, default None
+        ICESat-2 ATL15 temporal cadence for Release-06+
+
+            - ``'1mo'``: monthly
+            - ``'3mo'``: quarterly
 
     Returns
     -------
@@ -1470,6 +1538,12 @@ def cmr(
         handler.append(urllib2.HTTPSHandler(context=context))
         # create "opener" (OpenerDirector instance)
         opener = urllib2.build_opener(*handler)
+    # use the latest release if not specified
+    if release is None:
+        release = cmr_latest_release(
+            product, provider=provider, opener=opener
+        )
+        logging.info(f"Using latest {product} release: {release}")
     # build CMR query
     cmr_query_type = "granules"
     cmr_format = "json"
@@ -1575,7 +1649,7 @@ def query_resources(**kwargs):
         ICESat-2 ATL14/15 region name
 
         - ``AA`` : Antarctic
-        - ``CN`` : Northern Canadian Archipelagobb
+        - ``CN`` : Northern Canadian Archipelago
         - ``CS`` : Southern Canadian Archipelago
         - ``GL`` : Greenland
         - ``IS`` : Iceland
