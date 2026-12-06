@@ -34,6 +34,7 @@ dependencies = [
     "jupyterlab",
     "matplotlib",
     "numpy",
+    "packaging",
     "rioxarray",
     "xarray",
     "xyzservices",
@@ -74,7 +75,7 @@ all = ["boto3", "bottleneck", "cmocean", "ipywebrtc", "obstore", "owslib", "s3fs
 dev = ["flake8", "gh", "pytest>=4.6", "pytest-cov", "pytest-xdist"]
 
 [tool.setuptools.packages.find]
-exclude = ["providers*", "run*", "test*"]
+exclude = ["doc*", "providers*", "run*", "test*"]
 
 [tool.pytest.ini_options]
 minversion = "6.0"
@@ -209,6 +210,7 @@ ipyleaflet = "*"
 jupyterlab = "*"
 matplotlib-base = "*"
 numpy = "*"
+packaging = "*"
 rioxarray = "*"
 xarray = "*"
 xyzservices = "*"

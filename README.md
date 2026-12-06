@@ -77,9 +77,9 @@ python3 -m pip install git+https://github.com/tsutterley/IS2view.git
 
 ### Running with Pixi
 
-Alternatively, you can use [Pixi](https://pixi.sh/) for a streamlined workspace environment:
+Alternatively, you can use [Pixi](https://pixi.prefix.dev/) for a streamlined workspace environment:
 
-1. Install Pixi following the [installation instructions](https://pixi.sh/latest/#installation)
+1. Install Pixi following the [installation instructions](https://pixi.prefix.dev/latest/#installation)
 2. Clone the project repository:
 
 ```bash
@@ -98,7 +98,7 @@ cd IS2view
 pixi run start
 ```
 
-This will automatically create the environment, install all dependencies, and launch JupyterLab in the [notebooks](./doc/source/notebooks/) directory.
+This will automatically create the environment, install all dependencies, and launch JupyterLab in the [notebooks](https://github.com/tsutterley/IS2view/tree/main/doc/source/notebooks) directory.
 
 ## Dependencies
 
@@ -108,6 +108,7 @@ This will automatically create the environment, install all dependencies, and la
 - [ipyleaflet: Interactive maps in the Jupyter notebook](https://ipyleaflet.readthedocs.io/en/latest/)
 - [matplotlib: Python 2D plotting library](https://matplotlib.org/)
 - [numpy: Scientific Computing Tools For Python](https://www.numpy.org)
+- [packaging: Reusable core utilities for Python packages](https://packaging.pypa.io/en/stable/)
 - [rasterio: Access to geospatial raster data](https://rasterio.readthedocs.io/en/latest/)
 - [rioxarray: geospatial xarray extension powered by rasterio](https://github.com/corteva/rioxarray)
 - [xarray: N-D labeled arrays and datasets in Python](https://docs.xarray.dev/en/stable/) 
@@ -129,7 +130,7 @@ The software is provided here for your convenience but *with no guarantees whats
 ## Contributing
 
 This project contains work and contributions from the [scientific community](./CONTRIBUTORS.md).
-If you would like to contribute to the project, please have a look at the [contribution guidelines](./doc/source/getting_started/Contributing.rst), [open issues](https://github.com/tsutterley/IS2view/issues) and [discussions board](https://github.com/tsutterley/IS2view/discussions).
+If you would like to contribute to the project, please have a look at the [contribution guidelines](./CONTRIBUTING.md), [open issues](https://github.com/tsutterley/IS2view/issues) and [discussions board](https://github.com/tsutterley/IS2view/discussions).
 
 ## License
 

@@ -17617,6 +17617,7 @@ packages:
   - jupyterlab
   - matplotlib
   - numpy
+  - packaging
   - rioxarray
   - xarray
   - xyzservices

@@ -1,16 +1,19 @@
 #!/usr/bin/env python
 """
 utilities.py
-Written by Tyler Sutterley (11/2026)
+Written by Tyler Sutterley (12/2026)
 Download and management utilities
 
 PYTHON DEPENDENCIES:
     boto3: Amazon Web Services (AWS) SDK for Python
         https://boto3.amazonaws.com/v1/documentation/api/latest/index.html
+    packaging: reusable core utilities for Python packages
+        https://pypi.org/project/packaging/
     s3fs: FUSE-based file system backed by Amazon S3
         https://s3fs.readthedocs.io/en/latest/
 
 UPDATE HISTORY:
+    Updated 12/2026: use packaging to compare dependency versions
     Updated 11/2026: add ATL15 Release-06 naming scheme with temporal cadence
         add optional tqdm progress bars for file transfers
     Updated 11/2024: change default request type to application/netcdf
@@ -144,13 +147,15 @@ def dependency_available(name: str, minversion: str | None = None):
     available : bool
         Whether the module is installed
     """
+    from packaging.version import Version
+
     # check if module is available
     if importlib.util.find_spec(name) is None:
         return False
     # check if the version is greater than the minimum required
     if minversion is not None:
         version = importlib.metadata.version(name)
-        return version >= minversion
+        return Version(version) >= Version(minversion)
     # return if both checks are passed
     return True
 
