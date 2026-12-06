@@ -29,6 +29,7 @@ This software is also dependent on other commonly used Python packages:
 - `matplotlib: Python 2D plotting library <https://matplotlib.org/>`_
 - `h5netcdf: Pythonic interface to netCDF4 via h5py <https://h5netcdf.org/>`_
 - `numpy: Scientific Computing Tools For Python <https://numpy.org>`_
+- `packaging: Reusable core utilities for Python packages <https://packaging.pypa.io/en/stable/>`_
 - `rasterio: Access to geospatial raster data <https://rasterio.readthedocs.io/en/latest/>`_
 - `rioxarray: geospatial xarray extension powered by rasterio <https://github.com/corteva/rioxarray>`_
 - `xarray: N-D labeled arrays and datasets in Python <https://docs.xarray.dev/en/stable/>`_

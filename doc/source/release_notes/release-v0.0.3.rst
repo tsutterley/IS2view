@@ -4,9 +4,9 @@
 
 * ``fix``: include ``version.txt`` in manifest
 * ``fix``: NSIDC request type on s3 is now ``'application/x-netcdf'``
-* ``refactor``: use ``setuptools_scm`` to set version (`#26 <https://github.com/tsutterley/IS2view/pull/26>`_)
-* ``refactor``: split ``widgets`` and ``leaflet`` tools into separate modules (`#26 <https://github.com/tsutterley/IS2view/pull/26>`_)
-* ``docs``: add ATL14/15 region map (`#27 <https://github.com/tsutterley/IS2view/pull/27>`_)
-* ``feat``: add capability to save map as a static image for `#28 <https://github.com/tsutterley/IS2view/issues/28>`_ (`#29 <https://github.com/tsutterley/IS2view/pull/29>`_)
+* ``refactor``: use ``setuptools_scm`` to set version :pull:`26`
+* ``refactor``: split ``widgets`` and ``leaflet`` tools into separate modules :pull:`26`
+* ``docs``: add ATL14/15 region map :pull:`27`
+* ``feat``: add capability to save map as a static image for :issue:`28` :pull:`29`
 
 .. __: https://github.com/tsutterley/IS2view/releases/tag/0.0.3

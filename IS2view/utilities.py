@@ -1,16 +1,22 @@
 #!/usr/bin/env python
 """
 utilities.py
-Written by Tyler Sutterley (11/2024)
+Written by Tyler Sutterley (12/2026)
 Download and management utilities
 
 PYTHON DEPENDENCIES:
     boto3: Amazon Web Services (AWS) SDK for Python
         https://boto3.amazonaws.com/v1/documentation/api/latest/index.html
+    packaging: reusable core utilities for Python packages
+        https://pypi.org/project/packaging/
     s3fs: FUSE-based file system backed by Amazon S3
         https://s3fs.readthedocs.io/en/latest/
 
 UPDATE HISTORY:
+    Updated 12/2026: use packaging to compare dependency versions
+        add function to query for the latest release of a dataset from CMR
+    Updated 11/2026: add ATL15 Release-06 naming scheme with temporal cadence
+        add optional tqdm progress bars for file transfers
     Updated 11/2024: change default request type to application/netcdf
     Updated 10/2024: update CMR search utility to replace deprecated scrolling
         https://cmr.earthdata.nasa.gov/search/site/docs/search/api.html
@@ -142,13 +148,15 @@ def dependency_available(name: str, minversion: str | None = None):
     available : bool
         Whether the module is installed
     """
+    from packaging.version import Version
+
     # check if module is available
     if importlib.util.find_spec(name) is None:
         return False
     # check if the version is greater than the minimum required
     if minversion is not None:
         version = importlib.metadata.version(name)
-        return version >= minversion
+        return Version(version) >= Version(minversion)
     # return if both checks are passed
     return True
 
@@ -263,6 +271,122 @@ def get_unix_time(time_string: str, format: str = "%Y-%m-%d %H:%M:%S"):
         pass
     else:
         return calendar.timegm(parsed_time)
+
+
+class NullProgress:
+    """No-op progress bar used when progress bars are disabled"""
+
+    def update(self, n: int = 1):
+        pass
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+
+def progress_bar(
+    total: int | None = None,
+    description: str | None = None,
+    enabled: bool = True,
+    **kwargs,
+):
+    """
+    Create a ``tqdm`` progress bar for tracking file transfers
+
+    Parameters
+    ----------
+    total: int or NoneType, default None
+        Total number of bytes to transfer
+    description: str or NoneType, default None
+        Prefix for the progress bar
+    enabled: bool, default True
+        Display the progress bar
+    **kwargs: dict
+        Additional keyword arguments for ``tqdm.tqdm``
+
+    Returns
+    -------
+    pb: obj
+        Progress bar with ``update`` and ``close`` methods
+    """
+    if not enabled or not dependency_available("tqdm"):
+        return NullProgress()
+    # attempt to import tqdm
+    tqdm = import_dependency("tqdm")
+    # set default keyword arguments for file transfers
+    kwargs.setdefault("unit", "B")
+    kwargs.setdefault("unit_scale", True)
+    kwargs.setdefault("unit_divisor", 1024)
+    kwargs.setdefault("leave", True)
+    pb = tqdm.tqdm(total=total, desc=description, **kwargs)
+    return pb
+
+
+def content_length(response) -> int | None:
+    """
+    Get the content length in bytes from a ``http`` response
+
+    Parameters
+    ----------
+    response: obj
+        ``http`` response object
+
+    Returns
+    -------
+    length: int or NoneType
+        Content length in bytes (if provided)
+    """
+    try:
+        length = int(response.headers.get("content-length"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+    else:
+        return length if (length > 0) else None
+
+
+def copyfileobj(
+    fsrc: object,
+    fdst: object,
+    length: int = 16384,
+    callback: object = None,
+):
+    """
+    Copy the contents of a file-like object in chunks
+
+    see ``shutil.copyfileobj`` for more information
+
+    Parameters
+    ----------
+    fsrc: obj
+        Source file-like object
+    fdst: obj
+        Destination file-like object
+    length: int, default 16384
+        Chunk size for transfer encoding
+    callback: obj or NoneType, default None
+        Function called with the number of bytes in each chunk
+    """
+    # default buffer size for copying file-like objects
+    if not length:
+        length = shutil.COPY_BUFSIZE
+    # localize variable access to minimize overhead.
+    fsrc_read = fsrc.read
+    fdst_write = fdst.write
+    # copy the contents of the source file-like object
+    # to the destination in chunks
+    while True:
+        buffer = fsrc_read(length)
+        if not buffer:
+            break
+        fdst_write(buffer)
+        # call the callback function
+        if callback is not None:
+            callback(len(buffer))
 
 
 # NASA on-prem DAAC providers
@@ -569,14 +693,15 @@ def attempt_login(
     kwargs.setdefault("netrc", pathlib.Path.home().joinpath(".netrc"))
     try:
         # only necessary on jupyterhub
-        kwargs["netrc"].chmod(mode=0o600)
+        pathlib.Path(kwargs["netrc"]).chmod(mode=0o600)
         # try retrieving credentials from netrc
         username, _, password = netrc.netrc(kwargs["netrc"]).authenticators(urs)
     except Exception as exc:
-        logging.error(exc)
-        # try retrieving credentials from environmental variables
-        username, password = (kwargs["username"], kwargs["password"])
-        pass
+        logging.warning(f"Could not read credentials from netrc: {exc}")
+        username, password = (None, None)
+    # try retrieving credentials from environmental variables
+    username = username or kwargs["username"]
+    password = password or kwargs["password"]
     # if username or password are not available
     if not username:
         username = builtins.input(f"Username for {urs}: ")
@@ -876,6 +1001,7 @@ def from_nsidc(
     verbose: bool = False,
     fid=sys.stdout,
     mode: oct = 0o775,
+    progress: bool = False,
 ):
     """
     Download a file from a NSIDC https server
@@ -906,6 +1032,8 @@ def from_nsidc(
         open file object to print if verbose
     mode: oct, default 0o775
         permissions mode of output local file
+    progress: bool, default False
+        Display a progress bar for the file transfer
 
     Returns
     -------
@@ -935,7 +1063,9 @@ def from_nsidc(
     else:
         # copy remote file contents to bytesIO object
         remote_buffer = io.BytesIO()
-        shutil.copyfileobj(response, remote_buffer, chunk)
+        total = content_length(response)
+        with progress_bar(total, HOST[-1], enabled=progress) as pb:
+            copyfileobj(response, remote_buffer, chunk, callback=pb.update)
         remote_buffer.seek(0)
         # save file basename with bytesIO object
         remote_buffer.filename = HOST[-1]
@@ -965,8 +1095,125 @@ def from_nsidc(
 _products = ("ATL14", "ATL15")
 _regions = ("AA", "A1", "A2", "A3", "A4", "CN", "CS", "GL", "IS", "RA", "SV")
 _atl14_resolutions = ("100m",)
-_atl15_resolutions = ("01km", "10km", "20km", "40km")
+_atl15_resolutions = ("01km", "1km", "2.5km", "10km", "20km", "40km")
 _resolutions = _atl14_resolutions + _atl15_resolutions
+# ATL15 temporal cadences (Release-06+)
+_atl15_cadences = ("1mo", "3mo")
+# ATL15 spatial resolutions available for each temporal cadence
+_atl15_cadence_resolutions = {
+    "1mo": ("2.5km", "10km", "20km", "40km"),
+    "3mo": ("1km", "10km", "20km", "40km"),
+}
+
+
+# PURPOSE: check if a release uses the Release-06+ naming convention
+def has_cadence(product: str, release: str | int | None):
+    """
+    Check if an ATL14/15 product and release uses the Release-06+
+    file naming convention with a temporal cadence field
+
+    Parameters
+    ----------
+    product: str
+        ICESat-2 data product
+    release: str, int or NoneType
+        ICESat-2 data release
+
+    Returns
+    -------
+    flag: bool
+        product and release include a temporal cadence
+    """
+    return (
+        (product == "ATL15") and (release is not None) and (int(release) >= 6)
+    )
+
+
+# PURPOSE: convert ATL15 resolution strings between naming conventions
+def atl15_resolution(resolution: str, release: str | int | None):
+    """
+    Convert ATL15 1-kilometer resolution strings between the
+    Release-01 to 05 (``01km``) and Release-06+ (``1km``) conventions
+
+    Parameters
+    ----------
+    resolution: str
+        ICESat-2 ATL14/15 spatial resolution
+    release: str, int or NoneType
+        ICESat-2 data release
+
+    Returns
+    -------
+    resolution: str
+        spatial resolution for the given release
+    """
+    if release is None or resolution not in ("01km", "1km"):
+        return resolution
+    return "1km" if (int(release) >= 6) else "01km"
+
+
+# PURPOSE: find the latest release of a product from CMR collections
+def cmr_latest_release(
+    product: str,
+    provider: str = "NSIDC_CPRD",
+    opener=None,
+    context: ssl.SSLContext = _default_ssl_context,
+):
+    """
+    Query the NASA Common Metadata Repository (CMR) for the
+    collections of a product and find the latest release
+
+    Parameters
+    ----------
+    product: str
+        ICESat-2 data product
+    provider: str, default 'NSIDC_CPRD'
+        CMR data provider
+    opener: obj or NoneType, default None
+        ``OpenerDirector`` instance
+    context: obj, default IS2view.utilities._default_ssl_context
+        SSL context for ``urllib`` opener object
+
+    Returns
+    -------
+    release: str
+        latest ICESat-2 data release
+    """
+    assert product in _products
+    # attempt to build urllib2 opener
+    if opener is None:
+        handler = []
+        handler.append(urllib2.HTTPCookieProcessor(CookieJar()))
+        handler.append(urllib2.HTTPSHandler(context=context))
+        opener = urllib2.build_opener(*handler)
+    # build CMR collection query
+    CMR_HOST = [
+        "https://cmr.earthdata.nasa.gov",
+        "search",
+        "collections.json",
+    ]
+    CMR_KEYS = []
+    CMR_KEYS.append(f"?provider={provider}")
+    CMR_KEYS.append(f"&short_name={product}")
+    # only include collections with available granules
+    CMR_KEYS.append("&has_granules=true")
+    CMR_KEYS.append("&page_size=100")
+    cmr_query_url = "".join([posixpath.join(*CMR_HOST), *CMR_KEYS])
+    logging.info(f"CMR request={cmr_query_url}")
+    response = opener.open(urllib2.Request(cmr_query_url))
+    search_page = json.loads(response.read().decode("utf-8"))
+    # get the version of each collection
+    versions = [
+        entry["version_id"]
+        for entry in search_page["feed"]["entry"]
+        if str(entry.get("version_id", "")).isdigit()
+    ]
+    if not versions:
+        raise ValueError(f"No {product} collections found for {provider}")
+    # find the latest release (zero-padded to 3 characters)
+    current_release = max(map(int, versions))
+    release = f"{current_release:03d}"
+    return release
 
 
 # PURPOSE: build formatted query string for ICESat-2 release
@@ -1071,6 +1318,35 @@ def cmr_resolutions(resolution: str | list | None):
         return resolution_list
 
 
+# PURPOSE: check if the submitted ATL15 temporal cadences are valid
+def cmr_cadences(cadence: str | list | None):
+    """
+    Check if the submitted ATL15 temporal cadences are valid
+
+    Parameters
+    ----------
+    cadence: str, list or NoneType, default None
+        ICESat-2 ATL15 temporal cadence (Release-06+)
+
+    Returns
+    -------
+    cadence_list: list
+        formatted available ATL15 temporal cadences
+    """
+    # all available ICESat-2 ATL15 cadences
+    if cadence is None:
+        return ["?mo"]
+    elif isinstance(cadence, str):
+        cadence_list = [cadence]
+    elif isinstance(cadence, list):
+        cadence_list = [str(c) for c in cadence]
+    else:
+        raise TypeError("Please enter the cadence as a list or string")
+    for c in cadence_list:
+        assert c in _atl15_cadences, f"Unknown cadence: {c}"
+    return cadence_list
+
+
 def cmr_readable_granules(product: str, **kwargs):
     """
     Create list of readable granule names for CMR queries
@@ -1083,6 +1359,10 @@ def cmr_readable_granules(product: str, **kwargs):
         ICESat-2 ATL14/15 region name
     resolutions: str, list or NoneType, default None
         ICESat-2 ATL14/15 spatial resolution
+    cadences: str, list or NoneType, default None
+        ICESat-2 ATL15 temporal cadence (Release-06+)
+    release: str or NoneType, default None
+        ICESat-2 data release
 
     Returns
     -------
@@ -1092,17 +1372,31 @@ def cmr_readable_granules(product: str, **kwargs):
     # default keyword arguments
     kwargs.setdefault("regions", None)
     kwargs.setdefault("resolutions", None)
+    kwargs.setdefault("cadences", None)
+    kwargs.setdefault("release", None)
     # list of readable granule names
     readable_granule_list = []
     # verify inputs
     assert product in _products
+    # Release-06+ ATL15 granules include a temporal cadence
+    # e.g. ATL15_GL_0332_3mo_1km_006_03.nc
+    cadence = has_cadence(product, kwargs["release"])
     # gridded land ice products
     # for each ATL14/15 parameter
     for r in cmr_regions(kwargs["regions"]):
         for s in cmr_resolutions(kwargs["resolutions"]):
-            pattern = f"{product}_{r}_????_{s}_*"
-            # append the granule pattern
-            readable_granule_list.append(pattern)
+            # convert resolution to naming convention for release
+            s = atl15_resolution(s, kwargs["release"])
+            if cadence:
+                # resolutions are variable length for Release-06+
+                s = "*km" if (s == "????") else s
+                for c in cmr_cadences(kwargs["cadences"]):
+                    pattern = f"{product}_{r}_????_{c}_{s}_*"
+                    readable_granule_list.append(pattern)
+            else:
+                pattern = f"{product}_{r}_????_{s}_*"
+                # append the granule pattern
+                readable_granule_list.append(pattern)
     # return readable granules list
     return readable_granule_list
 
@@ -1181,6 +1475,7 @@ def cmr(
     context: ssl.SSLContext = _default_ssl_context,
     verbose: bool = False,
     fid=sys.stdout,
+    cadences: str | list | None = None,
 ):
     """
     Query the NASA Common Metadata Repository (CMR) for ICESat-2 data
@@ -1191,6 +1486,9 @@ def cmr(
         ICESat-2 data product
     release: str or NoneType, default None
         ICESat-2 data release
+
+        If ``None``, the latest release available from the
+        provider is found using :func:`cmr_latest_release`
     regions: str, list or NoneType, default None
         ICESat-2 ATL14/15 region name
     resolutions: str, list or NoneType, default None
@@ -1213,6 +1511,11 @@ def cmr(
         print file transfer information
     fid: obj, default sys.stdout
         open file object to print if verbose
+    cadences: str, list or NoneType, default None
+        ICESat-2 ATL15 temporal cadence for Release-06+
+
+            - ``'1mo'``: monthly
+            - ``'3mo'``: quarterly
 
     Returns
     -------
@@ -1235,6 +1538,10 @@ def cmr(
         handler.append(urllib2.HTTPSHandler(context=context))
         # create "opener" (OpenerDirector instance)
         opener = urllib2.build_opener(*handler)
+    # use the latest release if not specified
+    if release is None:
+        release = cmr_latest_release(product, provider=provider, opener=opener)
+        logging.info(f"Using latest {product} release: {release}")
     # build CMR query
     cmr_query_type = "granules"
     cmr_format = "json"
@@ -1258,11 +1565,15 @@ def cmr(
     CMR_KEYS.append("&options[readable_granule_name][pattern]=true")
     CMR_KEYS.append("&options[spatial][or]=true")
     # set as subregions for Release-3+ for merging into single dataset
-    if (int(release) > 2) and (regions == "AA"):
+    if (release is not None) and (int(release) > 2) and (regions == "AA"):
         regions = ["A1", "A2", "A3", "A4"]
     # get the list of readable granules
     readable_granule_list = cmr_readable_granules(
-        product, regions=regions, resolutions=resolutions
+        product,
+        regions=regions,
+        resolutions=resolutions,
+        cadences=cadences,
+        release=release,
     )
     for gran in readable_granule_list:
         CMR_KEYS.append(f"&readable_granule_name[]={gran}")
@@ -1326,15 +1637,17 @@ def query_resources(**kwargs):
 
         - ``ATL14`` : land ice height
         - ``ATL15`` : land ice height change
-    release: str, default '004'
+    release: str, default '006'
         ICESat-2 data release
-    version: str, default '01'
-        ICESat-2 data version
+    version: str or NoneType, default None
+        ICESat-2 data version (default: latest for the release)
+    cycles: tuple or NoneType, default None
+        start and end cycle for unreleased or local granules
     region: str, default 'AA'
         ICESat-2 ATL14/15 region name
 
         - ``AA`` : Antarctic
-        - ``CN`` : Northern Canadian Archipelagobb
+        - ``CN`` : Northern Canadian Archipelago
         - ``CS`` : Southern Canadian Archipelago
         - ``GL`` : Greenland
         - ``IS`` : Iceland
@@ -1345,10 +1658,18 @@ def query_resources(**kwargs):
 
         - ``100m`` : 100 meters horizontal
         - ``01km`` : 1 kilometer horizontal
+        - ``1km`` : 1 kilometer horizontal (Release-06+ Quarterly)
+        - ``2.5km`` : 1 kilometer horizontal (Release-06+ Monthly)
         - ``10km`` : 10 kilometers horizontal
         - ``20km`` : 20 kilometers horizontal
         - ``40km`` : 40 kilometers horizontal
+    cadence: str or NoneType, default None
+        ICESat-2 ATL15 temporal cadence (Release-06+)
 
+        - ``1mo`` : monthly
+        - ``3mo`` : quarterly
+    progress: bool, default False
+        Display a progress bar for the file transfer
     format: str, default 'nc'
         Data format for ICESat-2 granules
 
@@ -1364,12 +1685,35 @@ def query_resources(**kwargs):
     kwargs.setdefault("bucket", "is2view")
     kwargs.setdefault("directory", None)
     kwargs.setdefault("product", "ATL15")
-    kwargs.setdefault("release", "004")
-    kwargs.setdefault("version", "01")
+    kwargs.setdefault("release", "006")
+    kwargs.setdefault("version", None)
     kwargs.setdefault("cycles", None)
     kwargs.setdefault("region", "AA")
     kwargs.setdefault("resolution", "01km")
+    kwargs.setdefault("cadence", None)
     kwargs.setdefault("format", "nc")
+    # check if displaying a progress bar
+    progress = kwargs.pop("progress", False)
+    # check if product and release use a temporal cadence
+    product_with_cadence = has_cadence(kwargs["product"], kwargs["release"])
+    # convert resolution to naming convention for release
+    if kwargs["product"] == "ATL15":
+        kwargs["resolution"] = atl15_resolution(
+            kwargs["resolution"], kwargs["release"]
+        )
+    if product_with_cadence:
+        # default to the quarterly ATL15 product
+        if kwargs["cadence"] is None:
+            kwargs["cadence"] = "3mo"
+        assert kwargs["cadence"] in _atl15_cadences
+        valid = _atl15_cadence_resolutions[kwargs["cadence"]]
+        assert kwargs["resolution"] in valid, (
+            f"{kwargs['resolution']} not available at {kwargs['cadence']} "
+            f"cadence (available: {', '.join(valid)})"
+        )
+    else:
+        # temporal cadence is not part of the granule name
+        kwargs["cadence"] = None
 
     # CMR providers
     provider = {}
@@ -1390,7 +1734,9 @@ def query_resources(**kwargs):
     request_type["nsidc-https"] = r"application/(x-)?netcdf"
     request_type["atlas-local"] = r"application/(x-)?netcdf"
     # convert region variable to list
-    if (int(kwargs["release"]) > 2) and (kwargs["region"].upper() == "AA"):
+    if isinstance(kwargs["region"], list):
+        pass
+    elif (int(kwargs["release"]) > 2) and (kwargs["region"].upper() == "AA"):
         # set Antarctic sub-regions for Release-3+
         kwargs["region"] = ["A1", "A2", "A3", "A4"]
     elif kwargs["region"].lower() == "north":
@@ -1419,6 +1765,7 @@ def query_resources(**kwargs):
             release=kwargs["release"],
             regions=kwargs["region"],
             resolutions=kwargs["resolution"],
+            cadences=kwargs["cadence"],
             provider=provider[kwargs["asset"]],
             endpoint=endpoint[kwargs["asset"]],
             request_type=request_type[kwargs["asset"]],
@@ -1452,7 +1799,7 @@ def query_resources(**kwargs):
                 # verify that granule exists locally
                 granule = pathlib.Path(ids[i])
                 if not granule.exists():
-                    from_nsidc(url, local=granule)
+                    from_nsidc(url, local=granule, progress=progress)
                 # append to granules
                 granules.append(granule)
         elif kwargs["asset"] == "atlas-local":
@@ -1466,7 +1813,7 @@ def query_resources(**kwargs):
                 directory = pathlib.Path(kwargs["directory"] or ".")
                 granule = directory.joinpath(ids[i]).expanduser().absolute()
                 if not granule.exists() and (kwargs["format"] == "nc"):
-                    from_nsidc(url, local=granule)
+                    from_nsidc(url, local=granule, progress=progress)
                 elif not granule.exists():
                     raise FileNotFoundError(str(granule))
                 # append to granules
@@ -1491,9 +1838,19 @@ def query_resources(**kwargs):
         # 2: region identification
         # 3-4: start and end cycle
         # 5: horizontal spatial resolution
+        # (Release-06+ ATL15: temporal cadence and spatial resolution)
         # 6: data release
         # 7: data version
         file_format = "{0}_{1}_{2:02d}{3:02d}_{4}_{5:03d}_{6:02d}.{7}"
+        # temporal cadence and spatial resolution
+        if product_with_cadence:
+            resolution = f"{kwargs['cadence']}_{kwargs['resolution']}"
+        else:
+            resolution = kwargs["resolution"]
+        # use default data version for release
+        if kwargs["version"] is None:
+            versions = {"005": "02", "006": "03"}
+            kwargs["version"] = versions.get(kwargs["release"], "01")
         # use default start and end cycle
         if kwargs["cycles"] is None:
             # start and end cycle for releases
@@ -1502,6 +1859,8 @@ def query_resources(**kwargs):
             cycles["002"] = (3, 14)
             cycles["003"] = (3, 18)
             cycles["004"] = (3, 21)
+            cycles["005"] = (3, 29)
+            cycles["006"] = (3, 32)
             kwargs["cycles"] = cycles[kwargs["release"]]
         # for each requested region
         for region in kwargs["region"]:
@@ -1511,7 +1870,7 @@ def query_resources(**kwargs):
                 region,
                 int(kwargs["cycles"][0]),
                 int(kwargs["cycles"][1]),
-                kwargs["resolution"],
+                resolution,
                 int(kwargs["release"]),
                 int(kwargs["version"]),
                 kwargs["format"],

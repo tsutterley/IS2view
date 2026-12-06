@@ -56,11 +56,19 @@ General Methods
 
 .. autofunction:: IS2view.utilities.from_nsidc
 
+.. autofunction:: IS2view.utilities.cmr_latest_release
+
 .. autofunction:: IS2view.utilities.cmr_query_release
 
 .. autofunction:: IS2view.utilities.cmr_regions
 
 .. autofunction:: IS2view.utilities.cmr_resolutions
+
+.. autofunction:: IS2view.utilities.cmr_cadences
+
+.. autofunction:: IS2view.utilities.has_cadence
+
+.. autofunction:: IS2view.utilities.atl15_resolution
 
 .. autofunction:: IS2view.utilities.cmr_readable_granules
 

@@ -29,7 +29,7 @@ on_github = os.environ.get('GITHUB_ACTIONS') == 'true'
 metadata = importlib.metadata.metadata("IS2view")
 project = metadata["Name"]
 year = datetime.date.today().year
-copyright = f"2022\u2013{year}, Tyler C. Sutterley"
+copyright = f"2022\u2013{year}, {project} Developers"
 author = 'Tyler C. Sutterley'
 
 # The full version, including alpha/beta/rc tags
@@ -52,11 +52,14 @@ extensions = [
     "numpydoc",
     'sphinxcontrib.bibtex',
     "sphinx.ext.autodoc",
+    "sphinx.ext.extlinks",
     "sphinx.ext.graphviz",
     "sphinx.ext.viewcode",
     "sphinx_design",
 ]
 
+# heading anchors for markdown links
+myst_heading_anchors = 3
 # use myst for notebooks
 source_suffix = {
     ".rst": "restructuredtext",
@@ -127,6 +130,12 @@ for project_url in metadata.get_all('Project-URL'):
 # fetch the repository url
 github_url = project_urls.get("repository")
 *_, github_user, github_repo = github_url.split("/")
+extlinks = {
+    "discussion": (f"{github_url}/discussions/%s", "#%s"),
+    "issue": (f"{github_url}/issues/%s", "#%s"),
+    "pull": (f"{github_url}/pull/%s", "(#%s)"),
+    "release": (f"{github_url}/releases/tag/%s", "Release v%s"),
+}
 # add html context
 html_context = {
     "display_github": True,
