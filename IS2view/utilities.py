@@ -1540,9 +1540,7 @@ def cmr(
         opener = urllib2.build_opener(*handler)
     # use the latest release if not specified
     if release is None:
-        release = cmr_latest_release(
-            product, provider=provider, opener=opener
-        )
+        release = cmr_latest_release(product, provider=provider, opener=opener)
         logging.info(f"Using latest {product} release: {release}")
     # build CMR query
     cmr_query_type = "granules"
